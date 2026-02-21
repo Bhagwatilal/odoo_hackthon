@@ -1,7 +1,20 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import type { User, Session } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+
+// Local-compatible User and Session types (match @supabase/supabase-js shape)
+interface User {
+  id: string;
+  email?: string;
+  user_metadata: Record<string, unknown>;
+  created_at?: string;
+}
+
+interface Session {
+  access_token: string;
+  refresh_token?: string;
+  user: User;
+}
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 
@@ -29,14 +42,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .select("role")
       .eq("user_id", userId)
       .maybeSingle();
-    setRole(data?.role ?? null);
+    setRole((data?.role as AppRole) ?? null);
   };
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
+      async (_event: string, session: Session | null) => {
         setSession(session);
-        setUser(session?.user ?? null);
+        setUser(session?.user as User ?? null);
         if (session?.user) {
           setTimeout(() => fetchRole(session.user.id), 0);
         } else {
@@ -47,10 +60,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        fetchRole(session.user.id);
+      const s = session as Session | null;
+      setSession(s);
+      setUser((s?.user as User) ?? null);
+      if (s?.user) {
+        fetchRole(s.user.id);
       }
       setLoading(false);
     });
@@ -67,9 +81,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         emailRedirectTo: window.location.origin,
       },
     });
-    if (!error && data.user) {
+    const user = (data as any)?.user as User | null | undefined;
+    if (!error && user) {
+      // Create profile row (replaces the SQL trigger on auth.users)
+      await supabase.from("profiles").insert({
+        user_id: user.id,
+        full_name: fullName,
+        email: email,
+      });
       await supabase.from("user_roles").insert({
-        user_id: data.user.id,
+        user_id: user.id,
         role: selectedRole,
       });
       setRole(selectedRole);
